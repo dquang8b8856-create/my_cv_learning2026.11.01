@@ -1,0 +1,84 @@
+r"""
+③ 摄像头推理（单独运行）
+=================================================================
+用法：在 VS Code 里打开本文件，按 Ctrl+F5 运行
+      然后把鼠标移到弹出的窗口上，按 q 或 ESC 退出
+说明：Windows 上必须用 CAP_DSHOW 后端，否则读帧会失败；
+      摄像头刚打开的前几帧是全黑的，脚本会自动跳过。
+=================================================================
+"""
+import time
+from pathlib import Path
+
+import cv2
+from ultralytics import YOLO
+
+ROOT = Path(__file__).resolve().parent
+MODEL = ROOT / "runs" / "armor_v2" / "weights" / "best.pt"
+CAM_INDEX = 0
+
+print("=" * 56)
+print("模型:", MODEL)
+print("摄像头索引:", CAM_INDEX)
+print("退出：鼠标移到窗口上，按 q 或 ESC")
+print("=" * 56)
+
+model = YOLO(str(MODEL))
+
+cap = cv2.VideoCapture(CAM_INDEX, cv2.CAP_DSHOW)
+if not cap.isOpened():
+    print("[错误] 打不开摄像头")
+    print("  1) 是否被其他程序（微信/QQ/浏览器）占用？")
+    print("  2) 虚拟机里是否还连着？需要在 VMware 中断开")
+    raise SystemExit(1)
+
+cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+print("分辨率:", int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), "x",
+      int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
+
+n = 0          # 有效帧数
+hit = 0        # 检出帧数
+t_last = time.time()
+fps = 0.0
+
+WIN = "Armor Detection"
+cv2.namedWindow(WIN, cv2.WINDOW_NORMAL)      # 可缩放窗口
+cv2.resizeWindow(WIN, 960, 720)              # 初始大小
+
+while True:
+    ok, frame = cap.read()
+    if not ok or frame is None:
+        continue
+
+    # 跳过开头的黑帧
+    if n == 0 and frame.mean() < 20:
+        continue
+
+    n += 1
+    r = model.predict(frame, conf=0.25, verbose=False)[0]
+    vis = r.plot()                      # 自带框和类别标签
+    if len(r.boxes):
+        hit += 1
+
+    # 实时 FPS（平滑）
+    now = time.time()
+    dt = now - t_last
+    t_last = now
+    if dt > 0:
+        fps = 1.0 / dt if fps <= 0 else fps * 0.9 + (1.0 / dt) * 0.1
+
+    # 左上角信息
+    cv2.putText(vis, "frame %d   det %d   FPS %d" % (n, len(r.boxes), int(fps)),
+                (10, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
+    cv2.putText(vis, "press q or ESC to quit",
+                (10, vis.shape[0] - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (200, 200, 200), 1)
+
+    cv2.imshow(WIN, vis)
+
+    if (cv2.waitKey(1) & 0xFF) in (ord("q"), 27):
+        break
+
+cap.release()
+cv2.destroyAllWindows()
+print("\n共处理 %d 帧，检出 %d 帧" % (n, hit))
