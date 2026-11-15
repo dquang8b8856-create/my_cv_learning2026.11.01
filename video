@@ -1,0 +1,113 @@
+import time
+from pathlib import Path
+
+import cv2
+from ultralytics import YOLO
+
+# ---------------- 配置 ----------------
+ROOT = Path(__file__).resolve().parent
+MODEL = ROOT / "runs" / "armor_v2" / "weights" / "best.pt"
+VIDEO = ROOT / "yolo_learn" / "output" / "demo_input.mp4"
+OUT_DIR = ROOT / "runs" / "predict_test_video"
+CONF = 0.25
+SAVE = True          # 是否保存带框的结果视频
+PLAY_SPEED = 0.3     # 播放速度：1.0 = 原速，0.5 = 半速，0.3 = 慢放（推荐），0.1 = 很慢
+
+print("=" * 56)
+print("模型:", MODEL)
+print("输入:", VIDEO)
+
+if not VIDEO.exists():
+    print("[错误] 找不到视频:", VIDEO)
+    raise SystemExit(1)
+
+model = YOLO(str(MODEL))
+print("类别:", model.names)
+
+# ---------------- 打开视频 ----------------
+cap = cv2.VideoCapture(str(VIDEO))
+if not cap.isOpened():
+    print("[错误] 打不开视频")
+    raise SystemExit(1)
+
+fps_src = cap.get(cv2.CAP_PROP_FPS) or 25
+total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+print("分辨率: %d x %d   帧率: %.1f   总帧: %d" % (w, h, fps_src, total))
+
+# 每帧等待时间（毫秒）：按原帧率换算，再按 PLAY_SPEED 放慢
+delay = max(1, int(1000.0 / fps_src / PLAY_SPEED))
+print("播放速度: %.0f%%（每帧等待 %d ms）" % (PLAY_SPEED * 100, delay))
+
+# ---------------- 保存器 ----------------
+writer = None
+out_path = OUT_DIR / (VIDEO.stem + ".avi")
+if SAVE:
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    writer = cv2.VideoWriter(str(out_path), cv2.VideoWriter_fourcc(*"MJPG"),
+                             fps_src, (w, h))
+    print("结果视频将保存到:", out_path)
+
+# ---------------- 窗口 ----------------
+WIN = "Armor Detection"
+cv2.namedWindow(WIN, cv2.WINDOW_NORMAL)
+cv2.resizeWindow(WIN, 960, 540)
+
+# ---------------- 逐帧处理 ----------------
+n = 0
+hit = 0
+t0 = time.time()
+t_last = t0
+fps_now = 0.0
+infer_ms = 0.0
+
+while True:
+    ok, frame = cap.read()
+    if not ok or frame is None:
+        print("\n视频播放结束")
+        break
+
+    n += 1
+
+    r = model.predict(frame, conf=CONF, verbose=False)[0]
+    vis = r.plot()                                   # 带框的图
+    infer_ms = r.speed.get("inference", 0.0)
+    if len(r.boxes):
+        hit += 1
+
+    now = time.time()
+    dt = now - t_last
+    t_last = now
+    if dt > 0:
+        fps_now = 1.0 / dt if fps_now <= 0 else fps_now * 0.9 + (1.0 / dt) * 0.1
+
+    cv2.putText(vis, "frame %d/%d   det %d   %.0f FPS   %.1f ms"
+                % (n, total, len(r.boxes), fps_now, infer_ms),
+                (10, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+    cv2.putText(vis, "press q or ESC to quit",
+                (10, vis.shape[0] - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
+                (200, 200, 200), 1)
+
+    cv2.imshow(WIN, vis)
+
+    if writer is not None:
+        writer.write(vis)
+
+    if (cv2.waitKey(delay) & 0xFF) in (ord("q"), 27):
+        print("\n用户提前退出")
+        break
+
+cap.release()
+if writer is not None:
+    writer.release()
+cv2.destroyAllWindows()
+
+elapsed = time.time() - t0
+print("\n" + "-" * 56)
+print("处理帧数: %d / %d" % (n, total))
+print("检出帧数: %d  (%.1f%%)" % (hit, 100.0 * hit / n if n else 0))
+print("总耗时  : %.2f s" % elapsed)
+print("平均帧率: %.1f FPS" % (n / elapsed if elapsed else 0))
+if writer is not None:
+    print("结果视频: runs\\predict_test_video\\%s.avi" % VIDEO.stem)
