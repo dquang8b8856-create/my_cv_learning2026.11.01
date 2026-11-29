@@ -1,0 +1,8 @@
+#巡逻目标点
+float64 x
+float64 y
+---
+#是否已达到
+bool reached
+#剩余距离(米)
+float64 remaining_distance
